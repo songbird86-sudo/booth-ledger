@@ -83,10 +83,16 @@ root.innerHTML = `
     <form class="form" id="form">
       <div class="full photo">
         <div class="ph" id="prev">No photo</div>
-        <label style="flex:1">Photo
-          <input type="file" id="file" accept="image/*" capture="environment">
-          <span class="hint">On a phone this opens the camera.</span>
-        </label>
+        <div style="flex:1;display:grid;gap:8px">
+          <span style="font-size:14px;font-weight:500">Photo</span>
+          <div class="bar" style="margin:0">
+            <button type="button" id="pick-cam">Take photo</button>
+            <button type="button" id="pick-file">Choose from files</button>
+          </div>
+          <input type="file" id="file-cam" accept="image/*" capture="environment" hidden>
+          <input type="file" id="file" accept="image/*" hidden>
+          <span class="hint">Use the camera, or pick a photo already on your phone or computer.</span>
+        </div>
       </div>
       <label class="full">Description<input id="f-desc" maxlength="120" placeholder="Green Depression glass sherbet, set of 2" required></label>
       <label>Store<select id="f-loc"></select><span class="hint">Tags print with this store's booth number.</span></label>
@@ -561,10 +567,14 @@ async function shrink(file){
 }
 const uuid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
 
-$('#file').addEventListener('change',async e=>{
-  const f=e.target.files[0];if(!f)return;
+async function takePhoto(e){
+  const f=e.target.files[0];e.target.value='';if(!f)return;
   try{photoBlob=await shrink(f);$('#prev').outerHTML=`<img id="prev" src="${URL.createObjectURL(photoBlob)}" alt="">`}catch{toast('Could not read that photo')}
-});
+}
+$('#file').addEventListener('change',takePhoto);
+$('#file-cam').addEventListener('change',takePhoto);
+$('#pick-cam').addEventListener('click',()=>$('#file-cam').click());
+$('#pick-file').addEventListener('click',()=>$('#file').click());
 $('#f-floor').addEventListener('input',()=>{if(priceTouched)return;const f=num($('#f-floor').value);$('#f-price').value=f?Math.ceil(f/0.9):'';updDisc()});
 $('#f-price').addEventListener('input',()=>{priceTouched=true;updDisc()});
 $('#cancel').addEventListener('click',()=>{const was=editing;resetForm();if(was)location.hash='items'});

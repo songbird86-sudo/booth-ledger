@@ -1,7 +1,7 @@
 // Booth ledger service worker.
 // Bump VERSION every time you change app.js, styles.css or index.html,
 // so phones that installed the app pick up the new files.
-const VERSION = 'booth-ledger-v1';
+const VERSION = 'booth-ledger-v2';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './config.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 const CDN = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
