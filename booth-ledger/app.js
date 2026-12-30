@@ -94,6 +94,7 @@ root.innerHTML = `
           <span class="hint">Use the camera, or pick a photo already on your phone or computer.</span>
         </div>
       </div>
+      <label class="full" id="codewrap" hidden>Item number<input id="f-code" maxlength="20" autocomplete="off"><span class="hint">Change this to match a tag that's already on the shelf. It needs a number in it.</span></label>
       <label class="full">Description<input id="f-desc" maxlength="120" placeholder="Green Depression glass sherbet, set of 2" required></label>
       <label>Store<select id="f-loc"></select><span class="hint">Tags print with this store's booth number.</span></label>
       <label>Category<select id="f-cat"><option>Vintage</option><option>Books</option><option>Ephemera</option><option>Apothecary</option><option>Jewelry</option><option>Handmade</option><option>Other</option></select></label>
@@ -102,6 +103,7 @@ root.innerHTML = `
       <label>Purchase price (each)<input id="f-cost" type="number" step="0.01" min="0" inputmode="decimal"><span class="hint">Only you see this. Never printed on tags.</span></label>
       <label>Lowest I'd take<input id="f-floor" type="number" step="0.01" min="0" inputmode="decimal"><span class="hint">Tag price fills in as this ÷ 0.9</span></label>
       <label>Tag price<input id="f-price" type="number" step="0.01" min="0" inputmode="decimal" required><span class="hint" id="disc"></span></label>
+      <label class="check full" style="font-weight:400"><input type="checkbox" id="f-round"> Round the filled-in tag price up to a whole dollar</label>
       <label>Spot in booth<input id="f-spot" placeholder="Baker's rack, top shelf"></label>
       <label class="full">Notes<input id="f-notes" placeholder="Where I got it, condition, maker's mark"></label>
       <label class="check full"><input type="checkbox" id="f-need" checked> Needs a tag printed</label>
@@ -151,6 +153,7 @@ root.innerHTML = `
         <div style="display:grid;gap:6px;align-content:end">
           <label class="check"><input type="checkbox" id="t-code"> Show item number</label>
           <label class="check"><input type="checkbox" id="t-desc"> Show description</label>
+          <label class="check"><input type="checkbox" id="t-cents"> Always show cents ($8.00)</label>
         </div>
         <p class="flag full" id="t-codewarn" hidden>Without the item number, the mall's sales report can't be matched to your items.</p>
         <div class="full"><span class="hint">Preview</span><canvas id="t-prev" style="display:block;margin-top:6px;background:#fff;border:1px solid var(--line);border-radius:6px;max-width:100%"></canvas></div>
@@ -200,6 +203,15 @@ root.innerHTML = `
     <h2>Stores</h2>
     <p class="hint" style="margin-top:-6px">Rent and commission feed the monthly numbers. Leave a booth number blank until you know it, and tags will print the store's short name instead. Changing a prefix only affects items you add after the change.</p>
     <div id="storeslot"></div>
+    <h2 style="margin-top:36px">Item numbers</h2>
+    <p class="hint" style="margin-top:-6px">Each store's prefix goes in front, from the table above. These settings only change items you add from now on. To change one existing item's number, open the item.</p>
+    <form class="form" id="numform">
+      <label>Next number<input id="u-next" type="number" min="1" step="1" inputmode="numeric"><span class="hint" id="u-nexthint"></span></label>
+      <label>Digits<select id="u-digits"><option value="3">3 (062)</option><option value="4">4 (0062)</option><option value="5">5 (00062)</option><option value="0">No padding (62)</option></select></label>
+      <label>Between prefix and number<select id="u-sep"><option value="-">Dash (78-0062)</option><option value=".">Dot (78.0062)</option><option value="">Nothing (780062)</option></select></label>
+      <p class="full hint" id="u-preview" style="margin:0"></p>
+      <div class="full bar"><button class="pri" type="submit" id="u-save">Save numbering</button></div>
+    </form>
     <h2 style="margin-top:36px">Account</h2>
     <p id="whoami" class="hint"></p>
     <div class="bar"><button id="signout">Sign out</button></div>
@@ -422,7 +434,7 @@ function fillLocSelect(){
 
 function render(){
   if(!$('#s-app').hidden){renderStats();renderItems();renderTags();renderSales();renderExpenses()}
-  renderStores();
+  renderStores();fillNumForm();
   if(!editing)fillLocSelect();
   setTimeout(fillUrls,0);
 }
@@ -566,14 +578,14 @@ $('#xtbl').addEventListener('click',async e=>{
 
 /* ---------- add / edit form ---------- */
 function resetForm(){
-  editing=null;photoBlob=null;priceTouched=false;delArmed=false;$('#form').reset();$('#f-need').checked=true;
+  editing=null;photoBlob=null;priceTouched=false;delArmed=false;$('#form').reset();$('#f-need').checked=true;$('#f-round').checked=roundUp();$('#codewrap').hidden=true;
   fillLocSelect();$('#f-loc').value=curLoc!=='all'&&S(curLoc)?curLoc:(stores[0]?.id||'');
   $('#prev').outerHTML='<div class="ph" id="prev">No photo</div>';
   $('#formtitle').textContent='Add an item';$('#statusbox').hidden=true;$('#del').hidden=true;$('#del').textContent='Delete';$('#ferr').hidden=true;$('#cancel').textContent='Clear';$('#disc').textContent='';
 }
 function editItem(id){
   const i=byId(id);if(!i)return;resetForm();editing=id;priceTouched=true;
-  $('#formtitle').textContent='Edit '+i.item_code;
+  $('#formtitle').textContent='Edit '+i.item_code;$('#codewrap').hidden=false;$('#f-code').value=i.item_code||'';
   $('#f-desc').value=i.description||'';$('#f-cat').value=i.category||'Vintage';$('#f-tagtype').value=i.tag_type||'sticker';
   $('#f-cost').value=i.cost??'';$('#f-floor').value=i.floor??'';$('#f-price').value=i.price??'';$('#f-spot').value=i.spot||'';$('#f-notes').value=i.notes||'';
   $('#f-qty').value=qtyOf(i);$('#f-loc').value=locOf(i);
@@ -605,7 +617,9 @@ $('#file').addEventListener('change',takePhoto);
 $('#file-cam').addEventListener('change',takePhoto);
 $('#pick-cam').addEventListener('click',()=>$('#file-cam').click());
 $('#pick-file').addEventListener('click',()=>$('#file').click());
-$('#f-floor').addEventListener('input',()=>{if(priceTouched)return;const f=num($('#f-floor').value);$('#f-price').value=f?Math.ceil(f/0.9):'';updDisc()});
+function fillPrice(){if(priceTouched)return;const f=num($('#f-floor').value);$('#f-price').value=f?(roundUp()?Math.ceil(f/0.9):Math.ceil(f/0.9*100-1e-6)/100):'';updDisc()}
+$('#f-floor').addEventListener('input',fillPrice);
+$('#f-round').addEventListener('change',async()=>{const on=$('#f-round').checked;fillPrice();try{await saveSettings({roundUp:on})}catch(x){toast(/tag_settings/.test(errMsg(x))?'Run the tag layout SQL in Supabase first':'Could not save: '+errMsg(x))}});
 $('#f-price').addEventListener('input',()=>{priceTouched=true;updDisc()});
 $('#cancel').addEventListener('click',()=>{const was=editing;resetForm();if(was)location.hash='items'});
 $('#del').addEventListener('click',async()=>{
@@ -643,12 +657,19 @@ $('#form').addEventListener('submit',async e=>{
         const n=salesOf(old).length;
         Object.assign(data,{status:st==='sold'&&n<qty?'stock':(st==='stock'&&n>=qty?'sold':st)});
       }
+      const code=$('#f-code').value.trim();
+      if(code&&code!==old.item_code){
+        const d=code.match(/(\d+)(?!.*\d)/);if(!d)throw new Error('The item number needs a number in it, like 78-0062.');
+        const n=parseInt(d[1],10),clash=items.find(x=>x.id!==old.id&&(x.item_no===n||x.item_code.toLowerCase()===code.toLowerCase()));
+        if(clash)throw new Error(`${clash.item_code} already uses that number. Pick a different one.`);
+        data.item_code=code;data.item_no=n;
+      }
       await updItem(old.id,data);
       if(photoBlob&&old.photo_path&&old.photo_path!==photo)sb.storage.from('photos').remove([old.photo_path]).catch(()=>{});
-      toast('Saved '+old.item_code);resetForm();location.hash='items';
+      toast('Saved '+(data.item_code||old.item_code));resetForm();location.hash='items';
     }else{
       const r=await sb.rpc('next_item_no');if(r.error)throw r.error;
-      const n=Number(r.data),pre=prefixFor(loc),code=(pre?pre+'-':'')+String(n).padStart(4,'0');
+      const n=Number(r.data),code=fmtCode(prefixFor(loc),n);
       const ins=await sb.from('items').insert({...data,item_no:n,item_code:code,status:'stock',added:today(),sold_price:null,sold_date:null,sales:[],last_seen:0}).select().single();
       if(ins.error)throw ins.error;items.push(ins.data);
       toast('Saved as '+code+'. Ready for the next one.');resetForm();$('#f-desc').focus();
@@ -700,8 +721,15 @@ async function saveFile(blob,name){
 /* ---------- tags ---------- */
 $('#v-tags').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b){tagType=b.dataset.t;$('#marktagged').hidden=true;renderTags();setTimeout(fillUrls,0)}});
 /* tag layout: one set of drawing steps feeds both the preview and the PDF */
-const TAGDEF={header:'booth',custom:'',footer:'',font:'default',price:'regular',code:true,desc:true};
+const TAGDEF={header:'booth',custom:'',footer:'',font:'default',price:'regular',code:true,desc:true,cents:false};
 const tagSet=()=>({...TAGDEF,...(vstate.tag_settings||{})});
+const settings=()=>vstate.tag_settings||{};
+const numSet=()=>({digits:4,sep:'-',...(settings().num||{})});
+const roundUp=()=>settings().roundUp!==false;
+const fmtCode=(pre,n,ns=numSet())=>(pre?pre+ns.sep:'')+(+ns.digits?String(n).padStart(+ns.digits,'0'):String(n));
+const maxNo=()=>items.reduce((m,i)=>Math.max(m,i.item_no||0),0);
+const nextNo=()=>Math.max(Number(vstate.next_item_no)||1,maxNo()+1);
+async function saveSettings(patch,extra={}){await setState({tag_settings:{...settings(),...patch},...extra})}
 function tagOps(i,stick,t){
   const w=stick?2.625:2.5,h=stick?1:1.4,pad=stick?0.12:0.48,r=0.12,ops=[];
   const std=t.font==='default',F=std?'helvetica':t.font,HF=std?(stick?'helvetica':'courier'):t.font;
@@ -724,7 +752,7 @@ function tagOps(i,stick,t){
   const top=!!(hdr||code);
   if(t.desc&&i.description)ops.push({k:'text',s:i.description,x:pad,y:stick?(top?0.4:0.24):(top?0.48:0.3),f:F,st:'normal',sz:8.5,wrap:w-pad-r,max:(stick?2:3)+(top?0:1)});
   const big=t.price==='big',psz=stick?(big?19:15):(big?21:17);
-  ops.push({k:'text',s:money(i.price),x:w-r,y:h-(stick?0.12:0.13),f:std&&!stick?'courier':F,st:'bold',sz:psz,al:'right'});
+  ops.push({k:'text',s:t.cents?'$'+(Number(i.price)||0).toFixed(2):money(i.price),x:w-r,y:h-(stick?0.12:0.13),f:std&&!stick?'courier':F,st:'bold',sz:psz,al:'right'});
   if(t.footer)ops.push({k:'text',s:t.footer,x:pad,y:h-(stick?0.12:0.14),f:F,st:'normal',sz:7,wrap:(w-pad-r)*0.55,max:1});
   return {w,h,ops};
 }
@@ -763,11 +791,11 @@ function drawPreview(){
   }
 }
 function readTagForm(){
-  return {header:$('#t-header').value,custom:$('#t-custom').value.trim(),footer:$('#t-footer').value.trim(),font:$('#t-font').value,price:$('#t-price').value,code:$('#t-code').checked,desc:$('#t-desc').checked};
+  return {header:$('#t-header').value,custom:$('#t-custom').value.trim(),footer:$('#t-footer').value.trim(),font:$('#t-font').value,price:$('#t-price').value,code:$('#t-code').checked,desc:$('#t-desc').checked,cents:$('#t-cents').checked};
 }
 function fillTagForm(){
   const t=tagSet();
-  $('#t-header').value=t.header;$('#t-custom').value=t.custom;$('#t-footer').value=t.footer;$('#t-font').value=t.font;$('#t-price').value=t.price;$('#t-code').checked=t.code;$('#t-desc').checked=t.desc;
+  $('#t-header').value=t.header;$('#t-custom').value=t.custom;$('#t-footer').value=t.footer;$('#t-font').value=t.font;$('#t-price').value=t.price;$('#t-code').checked=t.code;$('#t-desc').checked=t.desc;$('#t-cents').checked=t.cents;
   tagFormUi();
 }
 function tagFormUi(){$('#t-customwrap').hidden=$('#t-header').value!=='custom';$('#t-codewarn').hidden=$('#t-code').checked;drawPreview()}
@@ -775,7 +803,7 @@ let tagSaveT=null;
 $('#tagdesign').addEventListener('input',()=>{
   tagFormUi();clearTimeout(tagSaveT);
   tagSaveT=setTimeout(async()=>{
-    try{await setState({tag_settings:readTagForm()});toast('Tag layout saved')}
+    try{await saveSettings(readTagForm());toast('Tag layout saved')}
     catch(x){toast(/tag_settings/.test(errMsg(x))?'Run the tag layout SQL in Supabase first':'Could not save layout: '+errMsg(x))}
   },700);
 });
@@ -809,9 +837,10 @@ $('#month').addEventListener('change',renderSales);
 $('#marksold').addEventListener('click',async()=>{
   const out=[],pend={};$('#marksold').disabled=true;
   for(const line of $('#paste').value.split('\n').map(l=>l.trim()).filter(Boolean)){
-    const m=line.match(/^#?(?:([A-Za-z]{0,4}\d{0,6})-)?(\d{1,6})(?:[\s,$]+\$?(\d+(?:\.\d{1,2})?))?/);
-    if(!m){out.push(`<li class="flag">Couldn't read "${esc(line)}"</li>`);continue}
-    const n=parseInt(m[2],10),i=items.find(x=>x.item_no===n),label=i?i.item_code:(m[1]?m[1]+'-':'')+String(n).padStart(4,'0'),sp=m[3]!=null?Number(m[3]):null;
+    const tok=line.replace(/^#/,'').split(/[\s,]+/).filter(Boolean),raw=tok[0]||'',pm=(tok[1]||'').replace(/^\$/,'');
+    const sp=/^\d+(\.\d{1,2})?$/.test(pm)?Number(pm):null,d=raw.match(/(\d+)(?!.*\d)/);
+    if(!d){out.push(`<li class="flag">Couldn't read "${esc(line)}"</li>`);continue}
+    const i=items.find(x=>(x.item_code||'').toLowerCase()===raw.toLowerCase())||items.find(x=>x.item_no===parseInt(d[1],10)),label=i?i.item_code:raw;
     if(!i){out.push(`<li class="flag">${esc(label)} isn't in your inventory</li>`);continue}
     const cur=pend[i.id]||(pend[i.id]=[...salesOf(i)]),qty=qtyOf(i);
     if(cur.length>=qty){out.push(`<li class="flag">${esc(label)} ${esc(i.description)} is already marked sold${qty>1?' out':''}. Check the item number.</li>`);continue}
@@ -833,6 +862,28 @@ $('#csv').addEventListener('click',async()=>{
 });
 
 $('#locs').addEventListener('click',e=>{const b=e.target.closest('[data-loc]');if(!b)return;curLoc=b.dataset.loc;if(!editing)$('#f-loc').value=curLoc==='all'?(stores[0]?.id||''):curLoc;render()});
+
+/* ---------- item numbering ---------- */
+function fillNumForm(){
+  if(document.activeElement?.closest?.('#numform'))return;
+  const ns=numSet();$('#u-next').value=nextNo();$('#u-digits').value=String(ns.digits);$('#u-sep').value=ns.sep;numPreview();
+}
+function numPreview(){
+  const n=parseInt($('#u-next').value,10)||nextNo(),ns={digits:+$('#u-digits').value,sep:$('#u-sep').value};
+  const st=stores.find(x=>x.prints_tags)||stores[0];
+  $('#u-preview').textContent='Next item will be '+fmtCode(st?prefixFor(st.id):'',Math.max(n,maxNo()+1),ns)+(st&&stores.length>1?' at '+shortOf(st):'')+'.';
+  $('#u-nexthint').textContent=maxNo()?`Your highest number so far is ${maxNo()}, so this can't go lower than ${maxNo()+1}.`:'Start anywhere, like 500 to follow your old tags.';
+}
+$('#numform').addEventListener('input',numPreview);
+$('#numform').addEventListener('submit',async e=>{
+  e.preventDefault();const n=parseInt($('#u-next').value,10);
+  if(!n||n<1){toast('Enter a starting number');return}
+  if(n<=maxNo()){toast(`That's already used. Use ${maxNo()+1} or higher.`);return}
+  $('#u-save').disabled=true;
+  try{await saveSettings({num:{digits:+$('#u-digits').value,sep:$('#u-sep').value}},{next_item_no:n});document.activeElement?.blur?.();toast('Numbering saved');fillNumForm()}
+  catch(x){toast(/tag_settings/.test(errMsg(x))?'Run the tag layout SQL in Supabase first':'Could not save: '+errMsg(x))}
+  $('#u-save').disabled=false;
+});
 
 /* ---------- start ---------- */
 window.addEventListener('hashchange',show);
