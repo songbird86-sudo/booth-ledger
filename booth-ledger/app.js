@@ -128,6 +128,34 @@ root.innerHTML = `
       <button class="chip on" data-t="sticker">Sticker labels (Avery 5160)</button>
       <button class="chip" data-t="hang">Cardstock tags (print and cut)</button>
     </div>
+    <details class="note" id="tagdesign">
+      <summary style="cursor:pointer;font-weight:500">Tag layout</summary>
+      <p class="hint" style="margin:8px 0 12px">Changes save on their own and apply to both sticker labels and cardstock tags. The preview shows the tag type picked above.</p>
+      <div class="form" style="max-width:none">
+        <label>Top left<select id="t-header">
+          <option value="booth">Booth number with the word "Booth"</option>
+          <option value="number">Booth number only</option>
+          <option value="store">Store short name</option>
+          <option value="custom">My own text</option>
+          <option value="none">Nothing</option>
+        </select></label>
+        <label id="t-customwrap">Your text<input id="t-custom" maxlength="24" placeholder="Fletcher Creek Finds"></label>
+        <label>Bottom line<input id="t-footer" maxlength="30" placeholder="Optional, like a shop name or @handle"></label>
+        <label>Font<select id="t-font">
+          <option value="default">Standard (as before)</option>
+          <option value="helvetica">Clean</option>
+          <option value="times">Serif</option>
+          <option value="courier">Typewriter</option>
+        </select></label>
+        <label>Price size<select id="t-price"><option value="regular">Regular</option><option value="big">Big</option></select></label>
+        <div style="display:grid;gap:6px;align-content:end">
+          <label class="check"><input type="checkbox" id="t-code"> Show item number</label>
+          <label class="check"><input type="checkbox" id="t-desc"> Show description</label>
+        </div>
+        <p class="flag full" id="t-codewarn" hidden>Without the item number, the mall's sales report can't be matched to your items.</p>
+        <div class="full"><span class="hint">Preview</span><canvas id="t-prev" style="display:block;margin-top:6px;background:#fff;border:1px solid var(--line);border-radius:6px;max-width:100%"></canvas></div>
+      </div>
+    </details>
     <label class="hint" id="skipwrap" style="display:grid;gap:4px;max-width:320px;margin-bottom:14px">Skip labels already used on the sheet
       <input type="number" id="skip" min="0" max="29" value="0">
     </label>
@@ -276,9 +304,9 @@ async function updItems(ids,patch){
   if(error)throw error;data.forEach(d=>{const k=items.findIndex(x=>x.id===d.id);if(k>-1)items[k]=d});
 }
 async function setState(patch){
-  const next={user_id:user.id,next_item_no:vstate.next_item_no||1,audit_active:!!vstate.audit_active,audit_started_at:vstate.audit_started_at||0,...patch};
-  const {data,error}=await sb.from('vendor_state').upsert(next,{onConflict:'user_id'}).select().single();
-  if(error)throw error;vstate=data;
+  let r=await sb.from('vendor_state').update(patch).eq('user_id',user.id).select().maybeSingle();
+  if(!r.error&&!r.data)r=await sb.from('vendor_state').insert({user_id:user.id,...patch}).select().single();
+  if(r.error)throw r.error;vstate=r.data;
 }
 
 /* ---------- views ---------- */
@@ -349,6 +377,7 @@ function renderTags(){
   $('#taglist').innerHTML=list.length?list.map(i=>`<label><input type="checkbox" checked value="${esc(i.id)}">${thumb(i,'ph')}<span style="flex:1">${esc(i.item_code)} · ${esc(i.description)}${leftOf(i)>1?` <b>×${leftOf(i)}</b>`:''}</span><b>${money(i.price)}</b></label>`).join('')
     :`<label class="hint">No ${tagType==='sticker'?'sticker':'hang'} tags waiting.</label>`;
   $('#mkpdf').disabled=!list.length;
+  drawPreview();
 }
 
 function flagFor(i,s){if(s==null||!P(i))return'';return Number(s)<P(i)*0.9-0.005?`<span class="flag">Below the 10% discount. Possible tag swap.</span>`:''}
@@ -465,6 +494,7 @@ async function enter(session){
     return;
   }
   $('#whoami').textContent='Signed in as '+(user.email||'');
+  fillTagForm();
   resetForm();
   if(!stores.length){$('#setupslot').appendChild($('#storeed'));screen('setup');render();return}
   screen('app');show();render();
@@ -669,37 +699,101 @@ async function saveFile(blob,name){
 
 /* ---------- tags ---------- */
 $('#v-tags').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b){tagType=b.dataset.t;$('#marktagged').hidden=true;renderTags();setTimeout(fillUrls,0)}});
+/* tag layout: one set of drawing steps feeds both the preview and the PDF */
+const TAGDEF={header:'booth',custom:'',footer:'',font:'default',price:'regular',code:true,desc:true};
+const tagSet=()=>({...TAGDEF,...(vstate.tag_settings||{})});
+function tagOps(i,stick,t){
+  const w=stick?2.625:2.5,h=stick?1:1.4,pad=stick?0.12:0.48,r=0.12,ops=[];
+  const std=t.font==='default',F=std?'helvetica':t.font,HF=std?(stick?'helvetica':'courier'):t.font;
+  const b=boothOf(i),sn=shortOf(L(locOf(i)));
+  let hdr='';
+  if(t.header==='booth')hdr=b?(stick?'BOOTH ':'No. ')+b:(stick?sn.toUpperCase():sn);
+  else if(t.header==='number')hdr=b||sn;
+  else if(t.header==='store')hdr=sn;
+  else if(t.header==='custom')hdr=t.custom||'';
+  const code=t.code?'#'+i.item_code:'';
+  if(!stick){ops.push({k:'rect',x:0,y:0,w,h});ops.push({k:'circle',x:0.24,y:h/2,r:0.125})}
+  if(stick){
+    if(hdr)ops.push({k:'text',s:hdr,x:pad,y:0.2,f:HF,st:'bold',sz:8,wrap:w-pad-r-(code?0.85:0),max:1});
+    if(code)ops.push({k:'text',s:code,x:w-r,y:0.2,f:HF,st:'bold',sz:8,al:'right'});
+  }else{
+    if(hdr)ops.push({k:'text',s:hdr,x:pad,y:0.26,f:HF,st:'bold',sz:12,wrap:w-pad-r-(code?0.7:0),max:1});
+    if(code)ops.push({k:'text',s:code,x:w-r,y:0.25,f:HF,st:'normal',sz:7,al:'right'});
+    if(hdr||code)ops.push({k:'line',x1:pad,y1:0.33,x2:w-r,y2:0.33});
+  }
+  const top=!!(hdr||code);
+  if(t.desc&&i.description)ops.push({k:'text',s:i.description,x:pad,y:stick?(top?0.4:0.24):(top?0.48:0.3),f:F,st:'normal',sz:8.5,wrap:w-pad-r,max:(stick?2:3)+(top?0:1)});
+  const big=t.price==='big',psz=stick?(big?19:15):(big?21:17);
+  ops.push({k:'text',s:money(i.price),x:w-r,y:h-(stick?0.12:0.13),f:std&&!stick?'courier':F,st:'bold',sz:psz,al:'right'});
+  if(t.footer)ops.push({k:'text',s:t.footer,x:pad,y:h-(stick?0.12:0.14),f:F,st:'normal',sz:7,wrap:(w-pad-r)*0.55,max:1});
+  return {w,h,ops};
+}
+function drawPdf(doc,tag,ox,oy){
+  doc.setTextColor(30);
+  for(const o of tag.ops){
+    if(o.k==='rect'){doc.setDrawColor(170);doc.setLineWidth(0.01);doc.setLineDashPattern([0.04,0.04],0);doc.rect(ox,oy,o.w,o.h);doc.setLineDashPattern([],0)}
+    else if(o.k==='circle'){doc.setDrawColor(170);doc.setLineWidth(0.01);doc.circle(ox+o.x,oy+o.y,o.r)}
+    else if(o.k==='line'){doc.setDrawColor(60);doc.setLineWidth(0.008);doc.line(ox+o.x1,oy+o.y1,ox+o.x2,oy+o.y2)}
+    else{doc.setFont(o.f,o.st);doc.setFontSize(o.sz);const txt=o.wrap?doc.splitTextToSize(o.s,o.wrap).slice(0,o.max):o.s;doc.text(txt,ox+o.x,oy+o.y,o.al?{align:o.al}:undefined)}
+  }
+}
+const CFONT={helvetica:'Helvetica, Arial, sans-serif',times:'"Times New Roman", Times, serif',courier:'"Courier New", Courier, monospace'};
+function drawPreview(){
+  const cv=$('#t-prev');if(!cv||$('#tagdesign').hidden)return;
+  const stick=tagType==='sticker',t=readTagForm();
+  const first=$$('#taglist input:checked').map(x=>byId(x.value)).find(Boolean);
+  const st=stores.find(x=>x.prints_tags)||stores[0];
+  const sample=first||{item_code:(st?prefixFor(st.id)+'-':'')+'0001',description:'Green Depression glass sherbet, set of 2',price:20,store_id:st?.id};
+  const tag=tagOps(sample,stick,t),S=120,dpr=window.devicePixelRatio||1,m=0.08;
+  cv.style.width=((tag.w+m*2)*S)+'px';cv.style.height=((tag.h+m*2)*S)+'px';
+  cv.width=Math.round((tag.w+m*2)*S*dpr);cv.height=Math.round((tag.h+m*2)*S*dpr);
+  const c=cv.getContext('2d');c.setTransform(dpr*S,0,0,dpr*S,m*S*dpr,m*S*dpr);
+  c.fillStyle='#fff';c.fillRect(-m,-m,tag.w+m*2,tag.h+m*2);
+  if(stick){c.strokeStyle='#ddd';c.lineWidth=0.01;c.beginPath();c.roundRect?c.roundRect(0,0,tag.w,tag.h,0.06):c.rect(0,0,tag.w,tag.h);c.stroke()}
+  for(const o of tag.ops){
+    if(o.k==='rect'){c.strokeStyle='#aaa';c.lineWidth=0.01;c.setLineDash([0.04,0.04]);c.strokeRect(0,0,o.w,o.h);c.setLineDash([])}
+    else if(o.k==='circle'){c.strokeStyle='#aaa';c.lineWidth=0.01;c.beginPath();c.arc(o.x,o.y,o.r,0,Math.PI*2);c.stroke()}
+    else if(o.k==='line'){c.strokeStyle='#3c3c3c';c.lineWidth=0.008;c.beginPath();c.moveTo(o.x1,o.y1);c.lineTo(o.x2,o.y2);c.stroke()}
+    else{
+      c.fillStyle='#1e1e1e';c.font=`${o.st==='bold'?'bold ':''}${o.sz/72}px ${CFONT[o.f]}`;c.textAlign=o.al||'left';c.textBaseline='alphabetic';
+      let lines=[o.s];
+      if(o.wrap){lines=[];let cur='';for(const word of String(o.s).split(/\s+/)){const tr=cur?cur+' '+word:word;if(c.measureText(tr).width>o.wrap&&cur){lines.push(cur);cur=word}else cur=tr}if(cur)lines.push(cur);lines=lines.slice(0,o.max)}
+      lines.forEach((ln,k)=>c.fillText(ln,o.x,o.y+k*o.sz*1.15/72));
+    }
+  }
+}
+function readTagForm(){
+  return {header:$('#t-header').value,custom:$('#t-custom').value.trim(),footer:$('#t-footer').value.trim(),font:$('#t-font').value,price:$('#t-price').value,code:$('#t-code').checked,desc:$('#t-desc').checked};
+}
+function fillTagForm(){
+  const t=tagSet();
+  $('#t-header').value=t.header;$('#t-custom').value=t.custom;$('#t-footer').value=t.footer;$('#t-font').value=t.font;$('#t-price').value=t.price;$('#t-code').checked=t.code;$('#t-desc').checked=t.desc;
+  tagFormUi();
+}
+function tagFormUi(){$('#t-customwrap').hidden=$('#t-header').value!=='custom';$('#t-codewarn').hidden=$('#t-code').checked;drawPreview()}
+let tagSaveT=null;
+$('#tagdesign').addEventListener('input',()=>{
+  tagFormUi();clearTimeout(tagSaveT);
+  tagSaveT=setTimeout(async()=>{
+    try{await setState({tag_settings:readTagForm()});toast('Tag layout saved')}
+    catch(x){toast(/tag_settings/.test(errMsg(x))?'Run the tag layout SQL in Supabase first':'Could not save layout: '+errMsg(x))}
+  },700);
+});
+$('#tagdesign').addEventListener('toggle',drawPreview);
+$('#taglist').addEventListener('change',drawPreview);
+
 $('#mkpdf').addEventListener('click',async()=>{
   const ids=$$('#taglist input:checked').map(x=>x.value);const list=ids.map(byId).filter(Boolean);
   if(!list.length){toast('Tick at least one item');return}
   if(!window.jspdf){toast('The PDF maker did not load. Check your connection and reload.');return}
   const doc=new window.jspdf.jsPDF({unit:'in',format:'letter'});
-  const stick=tagType==='sticker',per=stick?30:21;let idx=stick?Math.max(0,Math.min(29,parseInt($('#skip').value)||0)):0;
+  const stick=tagType==='sticker',per=stick?30:21,t=readTagForm();let idx=stick?Math.max(0,Math.min(29,parseInt($('#skip').value)||0)):0;
   const copies=list.flatMap(i=>Array(Math.max(1,leftOf(i))).fill(i));
   for(const i of copies){
     if(idx>=per){doc.addPage();idx=0}
-    let x,y,w,h,pad;
-    if(stick){const c=idx%3,r=Math.floor(idx/3);x=0.1875+c*2.75;y=0.5+r;w=2.625;h=1;pad=0.12}
-    else{const c=idx%3,r=Math.floor(idx/3);x=0.5+c*2.5;y=0.5+r*1.4;w=2.5;h=1.4;pad=0.48;
-      doc.setDrawColor(170);doc.setLineWidth(0.01);doc.setLineDashPattern([0.04,0.04],0);doc.rect(x,y,w,h);doc.setLineDashPattern([],0);doc.circle(x+0.24,y+h/2,0.125)}
-    doc.setTextColor(30);
-    const where=boothOf(i)?(stick?'BOOTH ':'No. ')+boothOf(i):(stick?shortOf(L(locOf(i))).toUpperCase():shortOf(L(locOf(i))));
-    if(stick){
-      doc.setFont('helvetica','bold');doc.setFontSize(8);
-      doc.text(where,x+pad,y+0.2);doc.text('#'+i.item_code,x+w-0.12,y+0.2,{align:'right'});
-      doc.setFont('helvetica','normal');doc.setFontSize(8.5);
-      doc.text(doc.splitTextToSize(i.description||'',w-pad-0.12).slice(0,2),x+pad,y+0.4);
-      doc.setFont('helvetica','bold');doc.setFontSize(15);
-      doc.text(money(i.price),x+w-0.12,y+h-0.12,{align:'right'});
-    }else{
-      doc.setFont('courier','bold');doc.setFontSize(12);doc.text(where,x+pad,y+0.26);
-      doc.setFont('courier','normal');doc.setFontSize(7);doc.text('#'+i.item_code,x+w-0.12,y+0.25,{align:'right'});
-      doc.setDrawColor(60);doc.setLineWidth(0.008);doc.line(x+pad,y+0.33,x+w-0.12,y+0.33);
-      doc.setFont('helvetica','normal');doc.setFontSize(8.5);
-      doc.text(doc.splitTextToSize(i.description||'',w-pad-0.12).slice(0,3),x+pad,y+0.48);
-      doc.setFont('courier','bold');doc.setFontSize(17);
-      doc.text(money(i.price),x+w-0.12,y+h-0.13,{align:'right'});
-    }
+    const c=idx%3,r=Math.floor(idx/3);
+    const x=stick?0.1875+c*2.75:0.5+c*2.5,y=stick?0.5+r:0.5+r*1.4;
+    drawPdf(doc,tagOps(i,stick,t),x,y);
     idx++;
   }
   const name=`${curLoc==='all'?'all-stores':shortOf(L(curLoc)).toLowerCase().replace(/[^a-z0-9]+/g,'-')}-${stick?'stickers':'cardstock-tags'}-${today()}.pdf`;
