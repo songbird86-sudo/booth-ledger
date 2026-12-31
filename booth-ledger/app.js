@@ -134,13 +134,14 @@ root.innerHTML = `
       <summary style="cursor:pointer;font-weight:500">Tag layout</summary>
       <p class="hint" style="margin:8px 0 12px">Changes save on their own and apply to both sticker labels and cardstock tags. The preview shows the tag type picked above.</p>
       <div class="form" style="max-width:none">
-        <label>Top left<select id="t-header">
+        <label>Top line<select id="t-header">
           <option value="booth">Booth number with the word "Booth"</option>
           <option value="number">Booth number only</option>
           <option value="store">Store short name</option>
           <option value="custom">My own text</option>
           <option value="none">Nothing</option>
         </select></label>
+        <label>Top line goes on the<select id="t-side"><option value="left">Left (item number on the right)</option><option value="right">Right (item number on the left)</option></select></label>
         <label id="t-customwrap">Your text<input id="t-custom" maxlength="24" placeholder="Fletcher Creek Finds"></label>
         <label>Bottom line<input id="t-footer" maxlength="30" placeholder="Optional, like a shop name or @handle"></label>
         <label>Font<select id="t-font">
@@ -721,7 +722,7 @@ async function saveFile(blob,name){
 /* ---------- tags ---------- */
 $('#v-tags').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b){tagType=b.dataset.t;$('#marktagged').hidden=true;renderTags();setTimeout(fillUrls,0)}});
 /* tag layout: one set of drawing steps feeds both the preview and the PDF */
-const TAGDEF={header:'booth',custom:'',footer:'',font:'default',price:'regular',code:true,desc:true,cents:false};
+const TAGDEF={header:'booth',custom:'',footer:'',font:'default',price:'regular',code:true,desc:true,cents:false,side:'left'};
 const tagSet=()=>({...TAGDEF,...(vstate.tag_settings||{})});
 const settings=()=>vstate.tag_settings||{};
 const numSet=()=>({digits:4,sep:'-',...(settings().num||{})});
@@ -741,12 +742,13 @@ function tagOps(i,stick,t){
   else if(t.header==='custom')hdr=t.custom||'';
   const code=t.code?'#'+i.item_code:'';
   if(!stick){ops.push({k:'rect',x:0,y:0,w,h});ops.push({k:'circle',x:0.24,y:h/2,r:0.125})}
+  const R=t.side==='right',hx=R?w-r:pad,cx=R?pad:w-r,ha=R?'right':undefined,ca=R?undefined:'right';
   if(stick){
-    if(hdr)ops.push({k:'text',s:hdr,x:pad,y:0.2,f:HF,st:'bold',sz:8,wrap:w-pad-r-(code?0.85:0),max:1});
-    if(code)ops.push({k:'text',s:code,x:w-r,y:0.2,f:HF,st:'bold',sz:8,al:'right'});
+    if(hdr)ops.push({k:'text',s:hdr,x:hx,y:0.2,f:HF,st:'bold',sz:8,al:ha,wrap:w-pad-r-(code?0.85:0),max:1});
+    if(code)ops.push({k:'text',s:code,x:cx,y:0.2,f:HF,st:'bold',sz:8,al:ca});
   }else{
-    if(hdr)ops.push({k:'text',s:hdr,x:pad,y:0.26,f:HF,st:'bold',sz:12,wrap:w-pad-r-(code?0.7:0),max:1});
-    if(code)ops.push({k:'text',s:code,x:w-r,y:0.25,f:HF,st:'normal',sz:7,al:'right'});
+    if(hdr)ops.push({k:'text',s:hdr,x:hx,y:0.26,f:HF,st:'bold',sz:12,al:ha,wrap:w-pad-r-(code?0.7:0),max:1});
+    if(code)ops.push({k:'text',s:code,x:cx,y:0.25,f:HF,st:'normal',sz:7,al:ca});
     if(hdr||code)ops.push({k:'line',x1:pad,y1:0.33,x2:w-r,y2:0.33});
   }
   const top=!!(hdr||code);
@@ -791,14 +793,14 @@ function drawPreview(){
   }
 }
 function readTagForm(){
-  return {header:$('#t-header').value,custom:$('#t-custom').value.trim(),footer:$('#t-footer').value.trim(),font:$('#t-font').value,price:$('#t-price').value,code:$('#t-code').checked,desc:$('#t-desc').checked,cents:$('#t-cents').checked};
+  return {header:$('#t-header').value,custom:$('#t-custom').value.trim(),footer:$('#t-footer').value.trim(),font:$('#t-font').value,price:$('#t-price').value,code:$('#t-code').checked,desc:$('#t-desc').checked,cents:$('#t-cents').checked,side:$('#t-side').value};
 }
 function fillTagForm(){
   const t=tagSet();
-  $('#t-header').value=t.header;$('#t-custom').value=t.custom;$('#t-footer').value=t.footer;$('#t-font').value=t.font;$('#t-price').value=t.price;$('#t-code').checked=t.code;$('#t-desc').checked=t.desc;$('#t-cents').checked=t.cents;
+  $('#t-header').value=t.header;$('#t-custom').value=t.custom;$('#t-footer').value=t.footer;$('#t-font').value=t.font;$('#t-price').value=t.price;$('#t-code').checked=t.code;$('#t-desc').checked=t.desc;$('#t-cents').checked=t.cents;$('#t-side').value=t.side;
   tagFormUi();
 }
-function tagFormUi(){$('#t-customwrap').hidden=$('#t-header').value!=='custom';$('#t-codewarn').hidden=$('#t-code').checked;drawPreview()}
+function tagFormUi(){const none=$('#t-header').value==='none';$('#t-customwrap').hidden=$('#t-header').value!=='custom';$('#t-side').closest('label').hidden=none;$('#t-codewarn').hidden=$('#t-code').checked;drawPreview()}
 let tagSaveT=null;
 $('#tagdesign').addEventListener('input',()=>{
   tagFormUi();clearTimeout(tagSaveT);
